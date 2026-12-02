@@ -7,6 +7,15 @@ export function weekday(year: number, month: number, day: number) { return weekd
 export function validDate(year: number, month: number, day: number) { const d = new Date(Date.UTC(year, month - 1, day)); return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day; }
 const clean = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/\s+/g, ' ').trim();
 function join(items: PdfWord[]) { return items.sort((a,b) => a.x-b.x).reduce((s, v, i, a) => s + (i && v.x - (a[i-1].x+a[i-1].width) > Math.max(1,v.height*.25) ? ' ' : '') + v.text, '').trim(); }
+// Multi-day entries may print only a start or end time. Keep the open side;
+// never invent the missing time or merge that entry into the previous event.
+const clock = '(?:(?:[01]?\\d|2[0-3]):[0-5]\\d|24:00)';
+const timeCellPattern = new RegExp(`^(?:${clock}(?:\\s*~\\s*(?:${clock})?)?|~\\s*${clock})$`);
+export function parseTimeCell(value: string): string | null {
+  const text = clean(value).normalize('NFKC').replace(/[～–—-]/g, '~');
+  if (text === '종일') return text;
+  return timeCellPattern.test(text) ? text.replace(/\s*~\s*/g, ' ~ ').trim() : null;
+}
 /** G-ONE monthly print layout: day | time | title | optional owner. No OCR or inference. */
 export function parseSchedule(pages: PdfPage[], year: number = new Date().getFullYear()): Schedule {
   const headers = pages.flatMap(p => p.items.filter(w => /^(?:19|20|21)\d{2}\s*[-./년]\s*(?:0?[1-9]|1[0-2])\s*월?$/.test(clean(w.text))).map(w => ({ page:p.page, word:w, match:clean(w.text).match(/(\d{4})\s*[-./년]\s*(\d{1,2})/)! })));
@@ -18,16 +27,22 @@ export function parseSchedule(pages: PdfPage[], year: number = new Date().getFul
   let unknownLines = 0;
   for (const page of pages) {
     const titleHeader = headers.find(h=>h.page===page.page)?.word;
-    const dayWords = page.items.filter(w=>/^\d{1,2}$/.test(clean(w.text)) && w.x/page.width < .16 && w.y>page.height*.04 && w.y<page.height*.965);
+    // The last date can sit inside the bottom 4% of a printed page.
+    // Exclude the actual print footer, not an arbitrary strip of table rows.
+    const footer = page.items.filter(w => w.y < page.height*.08 &&
+      ((w.x < page.width*.2 && /^https?:\/\//.test(clean(w.text))) ||
+       (w.x > page.width*.8 && /^\d+\s*\/\s*\d+$/.test(clean(w.text)))));
+    const contentBottom = footer.length ? Math.max(...footer.map(w=>w.y+w.height+1)) : page.height*.02;
+    const dayWords = page.items.filter(w=>/^\d{1,2}$/.test(clean(w.text)) && w.x/page.width < .16 && w.y>contentBottom && w.y<page.height*.965);
     if (!dayWords.length && !currentDay) continue;
     const dayX = dayWords.length ? dayWords.map(w=>w.x).sort((a,b)=>a-b)[Math.floor(dayWords.length/2)] : page.width*.0945;
-    const timeWords = page.items.filter(w=>/^(종일|\d{1,2}:\d{2}\s*[~～–-]\s*\d{1,2}:\d{2})$/.test(clean(w.text)) && w.x>dayX+5 && w.x<page.width*.3);
+    const timeWords = page.items.filter(w=>parseTimeCell(w.text) !== null && w.x>dayX+5 && w.x<page.width*.3 && w.y>contentBottom && w.y<page.height*.965);
     if (!timeWords.length && page.items.some(w=>w.x>page.width*.25 && w.y>page.height*.1 && w.y<page.height*.9)) { unknownLines++; continue; }
     const timeRight = timeWords.length ? Math.max(...timeWords.map(w=>w.x+w.width)) : page.width*.22;
-    const titleX = page.items.filter(w=>w.x>timeRight+2 && w.y>page.height*.04 && w.y<page.height*.965 && w.height<page.height*.03).map(w=>w.x).sort((a,b)=>a-b)[0];
+    const titleX = page.items.filter(w=>w.x>timeRight+2 && w.y>contentBottom && w.y<page.height*.965 && w.height<page.height*.03).map(w=>w.x).sort((a,b)=>a-b)[0];
     if (titleX===undefined) continue;
     const rightColumn = page.width*.67;
-    const content = page.items.filter(w=>w.y>page.height*.04 && w.y<page.height*.965 && (!titleHeader || w.y<titleHeader.y-5) && w.x>=dayX-2 && !/^https?:\/\//.test(w.text));
+    const content = page.items.filter(w=>w.y>contentBottom && w.y<page.height*.965 && (!titleHeader || w.y<titleHeader.y-5) && w.x>=dayX-2);
     const lines: { y:number; items:PdfWord[] }[]=[];
     for (const word of content.sort((a,b)=>b.y-a.y || a.x-b.x)) {
       let line=lines.find(l=>Math.abs(l.y-word.y)<Math.max(3,word.height*.55));
@@ -46,9 +61,12 @@ export function parseSchedule(pages: PdfPage[], year: number = new Date().getFul
       const title=clean(join(line.items.filter(w=>w.x>=titleX-2 && w.x<rightColumn)));
       const owner=clean(join(line.items.filter(w=>w.x>=rightColumn)));
       if (!currentDay) { if(title)unknownLines++; continue; }
-      if (/^(종일|\d{1,2}:\d{2}\s*[~～–-]\s*\d{1,2}:\d{2})$/.test(time)) {
+      const parsedTime = parseTimeCell(time);
+      if (parsedTime !== null) {
         if(!title) throw new Error(`${currentDay}일 일정의 제목을 읽지 못했습니다. 텍스트가 포함된 G-ONE 월간 PDF인지 확인해 주세요.`);
-        const row={day:currentDay,weekday:weekday(year,month,currentDay),title,owner,time};rows.push(row);previousRow=row;
+        const row={day:currentDay,weekday:weekday(year,month,currentDay),title,owner,time:parsedTime};rows.push(row);previousRow=row;
+      } else if (time) {
+        throw new Error(`${page.page}페이지 ${month}월 ${currentDay}일의 시간 표시 '${time}'를 읽지 못했습니다. 원본 시간 표시를 확인해 주세요.`);
       } else if (title || owner) {
         if (previousRow && !dayToken) { if(title)previousRow.title+=' '+title; if(owner)previousRow.owner+=' '+owner; }
         else unknownLines++;
@@ -68,7 +86,10 @@ export function parseSchedule(pages: PdfPage[], year: number = new Date().getFul
 }
 export function displayTitle(row:ScheduleRow) {
   // Retain times that exist only in the separate PDF time column.
-  return row.time && row.time!=='종일' && !row.title.includes(row.time.split(/\s*[~～–-]\s*/)[0]) ? `[${row.time}] ${row.title}` : row.title;
+  if (!row.time || row.time === '종일') return row.title;
+  const compact = (value:string) => value.normalize('NFKC').replace(/[～–—-]/g,'~').replace(/\s+/g,'');
+  return compact(row.title).includes(compact(row.time)) ? row.title : `[${row.time}] ${row.title}`;
 }
+
 
 

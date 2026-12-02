@@ -60,7 +60,7 @@ export default function App() {
   const target = file ? Math.floor(file.size * (1 - reduction / 100)) : 0;
   const statusTitle = running ? '목표 용량에 맞추는 중' : error ? '확인이 필요해요' : result ? result.achieved ? '목표 용량 달성' : result.reductionPercentage > 0 ? '가능한 범위까지 줄였어요' : '추가 압축이 어려워요' : '압축 결과를 여기서 확인하세요';
   return <div className="shell">
-    <header className="topbar"><div className="brand"><span className="brand-icon"><FileText size={22} /></span><h1>파일 다이어트</h1><span className="wordmark">FILE DIET</span></div><div className="top-actions"><span className="local-badge"><LockKeyhole size={13} /> 브라우저 내 처리</span><span className="version">v2.2</span></div></header>
+    <header className="topbar"><div className="brand"><span className="brand-icon"><FileText size={22} /></span><h1>파일 다이어트</h1><span className="wordmark">FILE DIET</span></div><div className="top-actions"><span className="local-badge"><LockKeyhole size={13} /> 브라우저 내 처리</span><span className="version">v2.2.1</span></div></header>
     <main>
       <section className="title-row"><h2>{kind === 'gone' ? <>G-ONE 일정표를 <em>편집 가능한 문서로.</em></> : <>무거운 문서를 <em>가볍게 줄이세요.</em></>}</h2><p>{kind === 'gone' ? '현재 연도 적용 → 요일 자동 추가 → XLSX·HWPX 다운로드' : '문서 선택 → 압축 목표 설정 → 다운로드. 필요한 기능을 한 화면에서.'}</p></section>
       <aside className="privacy-strip" aria-label="파일 처리 안내"><ShieldCheck size={17} /><strong>파일 전송·서버 저장 없음</strong><span>선택한 문서는 이 브라우저에서만 처리하며, 파일·내용을 서버에 수집·보관하지 않습니다.</span><button onClick={() => privacyDialog.current?.showModal()}>처리 방식 안내 <ChevronRight size={14} /></button></aside>
@@ -98,4 +98,5 @@ export default function App() {
     <dialog ref={logsDialog} aria-labelledby="logs-title" className="info-dialog"><div className="dialog-heading"><h2 id="logs-title">처리 기록</h2><button aria-label="처리 기록 닫기" onClick={() => logsDialog.current?.close()}><X size={20} /></button></div><div className="dialog-content"><ul>{result?.logs.map((log, i) => <li key={i}>{log}</li>)}</ul></div></dialog>
   </div>;
 }
+
 
